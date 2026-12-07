@@ -398,3 +398,70 @@ fn find_by_filter() {
         "invalid_argument"
     );
 }
+
+#[test]
+fn find_sorted_with_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write(r, "a.md", "---\ncreated: 2026-12-03\nstatus: open\n---\n");
+    write(r, "b.md", "---\ncreated: 2026-11-30\n---\n");
+    write(r, "c.md", "---\ncreated: 2026-12-03T09:00\n---\n");
+    write(r, "d.md", "no properties\n");
+    write(r, "e.md", "---\ncreated: 2026-12-03\n---\n");
+    let t = Tools::new(Vault::open(r).unwrap());
+    let sorted = |order: &str| -> Vec<String> {
+        paths(&ok(
+            &t,
+            "find_notes",
+            json!({"sort": {"property": "created", "order": order}}),
+        ))
+        .into_iter()
+        .map(String::from)
+        .collect()
+    };
+    // Equal values keep path order; a note without the value comes last.
+    assert_eq!(sorted("asc"), ["b.md", "a.md", "e.md", "c.md", "d.md"]);
+    assert_eq!(sorted("desc"), ["c.md", "a.md", "e.md", "b.md", "d.md"]);
+
+    let v = ok(
+        &t,
+        "find_notes",
+        json!({"filter": "has(note.status)", "show": ["created", "status", "missing"]}),
+    );
+    assert_eq!(
+        v["notes"][0]["properties"],
+        json!({"created": "2026-12-03", "status": "open"})
+    );
+    assert!(
+        ok(&t, "find_notes", json!({}))["notes"][0]
+            .get("properties")
+            .is_none()
+    );
+    assert_eq!(
+        err(&t, "find_notes", json!({"sort": {"property": " "}}))["error"],
+        "invalid_argument"
+    );
+    assert_eq!(
+        err(
+            &t,
+            "find_notes",
+            json!({"sort": {"property": "x", "order": "up"}})
+        )["error"],
+        "invalid_argument"
+    );
+}
+
+#[test]
+fn find_sorts_numbers_before_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write(r, "a.md", "---\nrank: Beta\n---\n");
+    write(r, "b.md", "---\nrank: 10\n---\n");
+    write(r, "c.md", "---\nrank: 9\n---\n");
+    write(r, "d.md", "---\nrank: alpha\n---\n");
+    let t = Tools::new(Vault::open(r).unwrap());
+    assert_eq!(
+        paths(&ok(&t, "find_notes", json!({"sort": {"property": "Rank"}}))),
+        ["c.md", "b.md", "d.md", "a.md"]
+    );
+}

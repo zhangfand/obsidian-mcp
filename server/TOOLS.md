@@ -222,6 +222,8 @@ Arguments:
   "property": { "name": "string", "value": "any JSON, optional" },
   "folder": "string, optional",
   "filter": "string, optional",
+  "sort": { "property": "string", "order": "asc | desc, optional (asc)" },
+  "show": ["string", "... optional, at most 20"],
   "page": "string, optional"
 }
 ```
@@ -259,6 +261,16 @@ Arguments:
   - `note.created >= "2026-12-01" && note.created < "2027-01-01"`
   - `note.status == "open" && "project" in file.tags`
   - `file.path.startsWith("goals/") && !has(note.look_again)`
+- `sort`: order the notes by the property `property` (case-insensitive
+  name) instead of by path. Numbers come first, then text compared
+  case-insensitively, so dates written `YYYY-MM-DD` fall in date order and a
+  date with a time comes after the same date without one. A list sorts by
+  its first item. `desc` reverses the order. Notes without a value come
+  last in either order; notes with equal values stay in path order.
+- `show`: property names (case-insensitive) whose values each found note
+  carries under `properties`, keyed by the name as given. A property the
+  note lacks is left out of its map. A value over 500 bytes as JSON is left
+  out and the note gets `"cut": ["properties"]`; `read_note` gives it.
 
 Result:
 
@@ -269,6 +281,7 @@ Result:
       "path": "Projects/Alpha.md",
       "name": "Alpha",
       "tags": ["project/alpha"],
+      "properties": { "created": "2026-12-03" },
       "snippets": [ { "line": 14, "text": "...the matching line, trimmed..." } ]
     }
   ],
@@ -277,7 +290,8 @@ Result:
 }
 ```
 
-`notes` is sorted by `path`. `total` is the number of matching notes across
+`notes` is sorted by `path`, or by `sort` when given. `properties` is
+present only when `show` is given. `total` is the number of matching notes across
 all pages. `tags` is the note's full tag list (see `read_note`).
 
 `snippets` is present only when `text` is given: up to 3 lines of the file
