@@ -76,6 +76,13 @@ fn main() {
     time("find_notes text", &|| {
         let _ = tools.call("find_notes", Some(json!({"text": "Heading 3"})));
     });
+    time("find_notes filter (CEL on every note)", &|| {
+        let r = tools.call(
+            "find_notes",
+            Some(json!({"filter": "has(note.created) && note.created >= \"2026-12-01\""})),
+        );
+        assert!(!r.is_error, "{}", r.text);
+    });
     let flip = std::cell::Cell::new(false);
     time("move_note (plan + rewrite links)", &|| {
         let (from, to) = if flip.get() {

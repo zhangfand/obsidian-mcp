@@ -18,7 +18,7 @@ pub fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "find_notes",
-            description: "Find notes by text, tag, property and folder; every given filter must match. A tag matches its nested tags (project matches project/alpha). With text, each note carries up to 3 matching lines as snippets. Results are sorted by path and paged.",
+            description: "Find notes by text, tag, property, folder and a CEL filter expression; every given filter must match. A tag matches its nested tags (project matches project/alpha). With text, each note carries up to 3 matching lines as snippets. Results are sorted by path and paged.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -32,6 +32,7 @@ pub fn specs() -> Vec<ToolSpec> {
                         "additionalProperties": false
                     },
                     "folder": {"type": "string", "description": "Only notes in this folder or below it."},
+                    "filter": {"type": "string", "description": "A CEL expression (Common Expression Language) that must be true for the note, e.g. has(note.created) && note.created >= \"2026-12-01\" && note.status == \"open\". note is a map of the note's properties by name as written; file has name, basename, path, folder and tags. Dates written YYYY-MM-DD compare correctly as text. A note for which the expression fails, e.g. because it lacks a property it reads, does not match; use has(note.x) to test for one."},
                     "page": {"type": "string", "description": PAGE}
                 },
                 "additionalProperties": false
