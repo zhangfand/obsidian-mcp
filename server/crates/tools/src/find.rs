@@ -15,6 +15,8 @@ pub struct FindNotesArgs {
     pub property: Option<PropertyFilter>,
     pub folder: Option<String>,
     pub filter: Option<String>,
+    pub sort: Option<SortBy>,
+    pub show: Option<Vec<String>>,
     #[serde(skip_serializing)]
     pub page: Option<String>,
 }
@@ -26,11 +28,30 @@ pub struct PropertyFilter {
     pub value: Option<Value>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SortBy {
+    pub property: String,
+    #[serde(default)]
+    pub order: Order,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Order {
+    #[default]
+    Asc,
+    Desc,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FoundNote {
     pub path: String,
     pub name: String,
     pub tags: Vec<String>,
+    /// The values of the properties named in `show` that the note has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub properties: Option<serde_json::Map<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippets: Option<Vec<Snippet>>,
     /// `["tags"]` when tags were left out to keep the item small; read_note
@@ -58,6 +79,9 @@ const SNIPPET_BYTES: usize = 200;
 /// Longest tag listed with a found note, and the most bytes of its tags.
 const TAG_LIMIT: usize = 200;
 const TAGS_LIMIT: usize = 1000;
+/// The most property names `show` takes, and the longest value it lists.
+const SHOW_NAMES: usize = 20;
+const SHOW_VALUE_LIMIT: usize = 500;
 
 pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResult, ToolError> {
     let cursor = Cursor::new(
@@ -99,12 +123,30 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
         }
         Some(f) => Some(Filter::compile(f)?),
     };
+    if let Some(s) = &args.sort
+        && s.property.trim().is_empty()
+    {
+        return Err(ToolError::invalid(
+            "`sort.property` is empty. Give the property to sort by, e.g. `created`.",
+        ));
+    }
+    let show: Option<Vec<&str>> = args
+        .show
+        .as_ref()
+        .map(|names| names.iter().map(|n| n.trim()).collect());
+    if let Some(names) = &show
+        && (names.len() > SHOW_NAMES || names.iter().any(|n| n.is_empty()))
+    {
+        return Err(ToolError::invalid(format!(
+            "`show` takes 1 to {SHOW_NAMES} property names, none empty."
+        )));
+    }
     let folder = match args.folder.as_deref().map(str::trim) {
         None | Some("") | Some("/") => None,
         Some(f) => Some(snap.safe_path(f).map_err(|e| ToolError::outside(f, e))?),
     };
 
-    let matches: Vec<&Note> = snap
+    let mut matches: Vec<&Note> = snap
         .notes()
         .iter()
         .map(AsRef::as_ref)
@@ -119,17 +161,54 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
         .filter(|n| text.is_none_or(|t| n.contains_text(t)))
         .collect();
 
+    if let Some(by) = &args.sort {
+        let name = by.property.trim();
+        let mut keyed: Vec<(Option<SortKey>, &Note)> = matches
+            .into_iter()
+            .map(|n| (n.properties.get(name).and_then(SortKey::of), n))
+            .collect();
+        // Stable, so notes with equal keys stay sorted by path. Notes
+        // without a value come last in either order.
+        keyed.sort_by(|(a, _), (b, _)| match (a, b) {
+            (Some(a), Some(b)) if by.order == Order::Desc => b.cmp(a),
+            (Some(a), Some(b)) => a.cmp(b),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        matches = keyed.into_iter().map(|(_, n)| n).collect();
+    }
+
     let total = matches.len();
     let items: Vec<FoundNote> = matches
         .iter()
         .map(|n| {
             let (tags, tags_cut) = views::fit_list(views::tags(n), TAG_LIMIT, TAGS_LIMIT);
+            let mut cut = if tags_cut { vec!["tags"] } else { Vec::new() };
+            let properties = show.as_ref().map(|names| {
+                let mut out = serde_json::Map::new();
+                for name in names {
+                    let Some(v) = n.properties.get(name) else {
+                        continue;
+                    };
+                    let v = views::property_value(v);
+                    if crate::paging::size(&v) > SHOW_VALUE_LIMIT {
+                        if !cut.contains(&"properties") {
+                            cut.push("properties");
+                        }
+                        continue;
+                    }
+                    out.insert(name.to_string(), v);
+                }
+                out
+            });
             FoundNote {
                 path: n.path.to_string(),
                 name: n.name().to_string(),
                 tags,
+                properties,
                 snippets: text.map(|t| snippets(n, t)),
-                cut: if tags_cut { vec!["tags"] } else { Vec::new() },
+                cut,
             }
         })
         .collect();
@@ -233,4 +312,45 @@ fn window(line: &str, pos: usize, len: usize) -> String {
         s.push('…');
     }
     s
+}
+
+/// A property value's place in a sort: numbers first, then text compared
+/// case-insensitively, so dates written YYYY-MM-DD fall in date order. A
+/// list sorts by its first item. `Order` reverses the comparison.
+#[derive(Debug, Clone, PartialEq)]
+enum SortKey {
+    Number(f64),
+    Text(String),
+}
+
+impl SortKey {
+    fn of(v: &PropertyValue) -> Option<SortKey> {
+        match v {
+            PropertyValue::Integer(i) => Some(SortKey::Number(*i as f64)),
+            PropertyValue::Float(f) if !f.is_nan() => Some(SortKey::Number(*f)),
+            PropertyValue::List(items) => items.first().and_then(SortKey::of),
+            other => other
+                .as_text()
+                .map(|t| SortKey::Text(t.trim().to_lowercase())),
+        }
+    }
+}
+
+impl Eq for SortKey {}
+
+impl PartialOrd for SortKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SortKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (SortKey::Number(a), SortKey::Number(b)) => a.total_cmp(b),
+            (SortKey::Text(a), SortKey::Text(b)) => a.cmp(b),
+            (SortKey::Number(_), SortKey::Text(_)) => std::cmp::Ordering::Less,
+            (SortKey::Text(_), SortKey::Number(_)) => std::cmp::Ordering::Greater,
+        }
+    }
 }

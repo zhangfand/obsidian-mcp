@@ -24,7 +24,9 @@ pub use change::{
     delete_note, edit_note, move_note, set_property,
 };
 pub use error::{ErrorKind, ToolError};
-pub use find::{FindNotesArgs, FindNotesResult, FoundNote, PropertyFilter, Snippet, find_notes};
+pub use find::{
+    FindNotesArgs, FindNotesResult, FoundNote, Order, PropertyFilter, Snippet, SortBy, find_notes,
+};
 pub use links::{
     BrokenLink, CheckVaultArgs, CheckVaultResult, Direction, GetLinksArgs, GetLinksResult,
     check_vault, get_links,
