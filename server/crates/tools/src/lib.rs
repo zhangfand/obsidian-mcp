@@ -5,6 +5,7 @@
 
 mod change;
 mod error;
+mod filter;
 mod find;
 mod links;
 mod paging;

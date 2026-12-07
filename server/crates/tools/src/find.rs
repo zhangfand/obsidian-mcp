@@ -3,6 +3,7 @@ use serde_json::Value;
 use vault::{Note, PropertyValue, Snapshot, Tag};
 
 use crate::error::ToolError;
+use crate::filter::Filter;
 use crate::paging::{Cursor, fit_items};
 use crate::views;
 
@@ -13,6 +14,7 @@ pub struct FindNotesArgs {
     pub tag: Option<String>,
     pub property: Option<PropertyFilter>,
     pub folder: Option<String>,
+    pub filter: Option<String>,
     #[serde(skip_serializing)]
     pub page: Option<String>,
 }
@@ -88,6 +90,15 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
             "`property.name` is empty. Give the property name, e.g. `status`.",
         ));
     }
+    let filter = match args.filter.as_deref().map(str::trim) {
+        None => None,
+        Some("") => {
+            return Err(ToolError::invalid(
+                "`filter` is empty. Leave it out or give a CEL expression such as `note.created >= \"2026-12-01\"`.",
+            ));
+        }
+        Some(f) => Some(Filter::compile(f)?),
+    };
     let folder = match args.folder.as_deref().map(str::trim) {
         None | Some("") | Some("/") => None,
         Some(f) => Some(snap.safe_path(f).map_err(|e| ToolError::outside(f, e))?),
@@ -104,6 +115,7 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
                 .as_ref()
                 .is_none_or(|p| property_matches(n, p))
         })
+        .filter(|n| filter.as_ref().is_none_or(|f| f.matches(n)))
         .filter(|n| text.is_none_or(|t| n.contains_text(t)))
         .collect();
 

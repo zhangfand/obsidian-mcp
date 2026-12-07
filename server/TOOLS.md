@@ -210,8 +210,8 @@ Resolution follows Obsidian:
 
 ### `find_notes`
 
-Find notes by text, tag, property and folder. Every given filter must match
-(AND). With no filter, every note matches.
+Find notes by text, tag, property, folder and a CEL expression. Every given
+filter must match (AND). With no filter, every note matches.
 
 Arguments:
 
@@ -221,6 +221,7 @@ Arguments:
   "tag": "string, optional",
   "property": { "name": "string", "value": "any JSON, optional" },
   "folder": "string, optional",
+  "filter": "string, optional",
   "page": "string, optional"
 }
 ```
@@ -238,6 +239,26 @@ Arguments:
   Strings compare case-insensitively; numbers and booleans compare as
   values, also against their text form (`"3"` matches `3`).
 - `folder`: vault-relative folder; only notes inside it or its subfolders.
+- `filter`: an expression in CEL, the Common Expression Language
+  (https://cel.dev), that must give `true` for the note. It sees two
+  variables:
+  - `note`: a map of the note's properties, by name exactly as written in
+    the properties block. Text is a string, numbers are `int` or `double`,
+    a list is a list, an empty value is `null`.
+  - `file`: a map with `name` (`"Alpha.md"`), `basename` (`"Alpha"`),
+    `path` (`"Projects/Alpha.md"`), `folder` (`"Projects"`, `""` at the
+    vault root) and `tags` (the note's tags without `#`, as in `read_note`).
+
+  An expression that fails for a note, for example because it reads a
+  property the note lacks, does not match that note; `has(note.created)`
+  tests whether the property is there. A note's file creation time is never
+  used in place of a missing property. Dates written `YYYY-MM-DD` (with or
+  without a time) compare correctly as text. An expression that is not valid
+  CEL is refused with `invalid_argument` and the parser's message.
+  Examples:
+  - `note.created >= "2026-12-01" && note.created < "2027-01-01"`
+  - `note.status == "open" && "project" in file.tags`
+  - `file.path.startsWith("goals/") && !has(note.look_again)`
 
 Result:
 

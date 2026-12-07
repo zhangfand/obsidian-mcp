@@ -80,6 +80,12 @@ One cargo workspace, three crates. Dependencies point one way:
 - Runs one change at a time per process (a lock), each planned on a fresh
   read of the vault.
 - Owns the wording of errors: every error says what to try next.
+- Owns the `filter` of `find_notes` (`filter.rs`): a CEL expression run
+  by the `cel` crate (pinned exact) on two variables, `note` (the
+  properties) and `file`. CEL, not Obsidian Bases syntax, by the owner's
+  choice: a mature language with a Rust implementation, so nothing here
+  parses expressions. An expression that fails on a note does not match
+  it.
 - Decides nothing about Obsidian.
 - The change tools are `create_note`, `edit_note`, `set_property`,
   `move_note`, `delete_note`. `edit_note` refuses text that is not found
@@ -164,6 +170,7 @@ machine (4 cores, shared with other builds), 5,000 generated notes of about
 | `check_vault` (snapshot + resolve every link) | 109 ms | 54 ms |
 | `get_links` (snapshot + incoming links) | 112 ms | 54 ms |
 | `find_notes` by text | 107 ms | 49 ms |
+| `find_notes` with a CEL `filter` | | 44 ms |
 | `move_note` of a note with links, plan and write | 266 ms | 115 ms |
 
 "Without cache" is `main` before the cache, and the first call after start;

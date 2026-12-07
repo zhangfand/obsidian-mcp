@@ -336,3 +336,65 @@ fn the_outline_starts_with_the_lead() {
     assert_eq!(v["section"], "");
     assert_eq!(v["content"], lead);
 }
+
+#[test]
+fn find_by_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write(
+        r,
+        "goals/a.md",
+        "---\ncreated: 2026-11-30\nstatus: open\n---\n",
+    );
+    write(
+        r,
+        "goals/b.md",
+        "---\ncreated: 2026-12-03\nstatus: open\ntags: [x/y]\n---\n",
+    );
+    write(
+        r,
+        "goals/c.md",
+        "---\ncreated: 2026-12-05T09:00\nstatus: parked\npriority: 2\n---\n",
+    );
+    write(r, "notes/d.md", "no properties\n");
+    let t = Tools::new(Vault::open(r).unwrap());
+    let find = |filter: &str| -> Vec<String> {
+        paths(&ok(&t, "find_notes", json!({"filter": filter})))
+            .into_iter()
+            .map(String::from)
+            .collect()
+    };
+    let december = r#"note.created >= "2026-12-01" && note.created < "2027-01-01""#;
+    assert_eq!(find(december), vec!["goals/b.md", "goals/c.md"]);
+    // A note that lacks a property the expression reads does not match.
+    assert_eq!(find(r#"note.created < "2026-12-01""#), vec!["goals/a.md"]);
+    assert_eq!(find("!has(note.created)"), vec!["notes/d.md"]);
+    assert_eq!(
+        find(r#"note.status == "open" || note.priority > 1"#),
+        vec!["goals/a.md", "goals/b.md", "goals/c.md"]
+    );
+    assert_eq!(
+        find(r#"file.folder == "goals" && "x/y" in file.tags && file.basename == "b""#),
+        vec!["goals/b.md"]
+    );
+    assert_eq!(
+        find(r#"file.path.startsWith("notes/")"#),
+        vec!["notes/d.md"]
+    );
+    // Every given filter must match.
+    assert_eq!(
+        paths(&ok(
+            &t,
+            "find_notes",
+            json!({"filter": december, "property": {"name": "status", "value": "open"}})
+        )),
+        vec!["goals/b.md"]
+    );
+    let e = err(&t, "find_notes", json!({"filter": "note.created >="}));
+    assert_eq!(e["error"], "invalid_argument");
+    assert!(e["message"].as_str().unwrap().contains("CEL"), "{e}");
+    assert_eq!(
+        err(&t, "find_notes", json!({"filter": " "}))["error"],
+        "invalid_argument"
+    );
+}
