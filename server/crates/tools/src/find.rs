@@ -70,8 +70,26 @@ pub struct Snippet {
 pub struct FindNotesResult {
     pub notes: Vec<FoundNote>,
     pub total: usize,
+    /// Present when `filter` failed on some notes for a reason other than a
+    /// missing property; those notes are not in `notes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter_errors: Option<FilterErrors>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_page: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FilterErrors {
+    /// How many notes the expression failed on.
+    pub notes: usize,
+    /// The first such note and why it failed.
+    pub example: FilterError,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FilterError {
+    pub path: String,
+    pub message: String,
 }
 
 const MAX_SNIPPETS: usize = 3;
@@ -118,7 +136,7 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
         None => None,
         Some("") => {
             return Err(ToolError::invalid(
-                "`filter` is empty. Leave it out or give a CEL expression such as `note.created >= \"2026-12-01\"`.",
+                "`filter` is empty. Leave it out or give a CEL expression such as `note.created >= date(\"2026-12-01\")`.",
             ));
         }
         Some(f) => Some(Filter::compile(f)?),
@@ -146,6 +164,7 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
         Some(f) => Some(snap.safe_path(f).map_err(|e| ToolError::outside(f, e))?),
     };
 
+    let mut filter_errors: Option<FilterErrors> = None;
     let mut matches: Vec<&Note> = snap
         .notes()
         .iter()
@@ -157,7 +176,24 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
                 .as_ref()
                 .is_none_or(|p| property_matches(n, p))
         })
-        .filter(|n| filter.as_ref().is_none_or(|f| f.matches(n)))
+        .filter(|n| {
+            let Some(f) = &filter else { return true };
+            f.matches(n).unwrap_or_else(|message| {
+                match &mut filter_errors {
+                    Some(e) => e.notes += 1,
+                    None => {
+                        filter_errors = Some(FilterErrors {
+                            notes: 1,
+                            example: FilterError {
+                                path: n.path.to_string(),
+                                message,
+                            },
+                        })
+                    }
+                }
+                false
+            })
+        })
         .filter(|n| text.is_none_or(|t| n.contains_text(t)))
         .collect();
 
@@ -216,6 +252,7 @@ pub fn find_notes(snap: &Snapshot, args: &FindNotesArgs) -> Result<FindNotesResu
         FindNotesResult {
             notes: items[s..e].to_vec(),
             total,
+            filter_errors: filter_errors.clone(),
             next_page,
         }
     }))

@@ -5,10 +5,18 @@
 //! properties, by name as written in its properties block. `file` is a map
 //! with `name` (with `.md`), `basename`, `path`, `folder` (`""` at the root)
 //! and `tags` (without `#`).
+//!
+//! A text property written as a date (`YYYY-MM-DD`, with or without a time)
+//! reaches the expression as a timestamp, so it compares by time and not by
+//! text. `date("...")` reads the same forms, for the other side of the
+//! comparison.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use cel::{Context, Program, Value};
+use cel::extractors::This;
+use cel::{Context, ExecutionError, FunctionContext, Program, Value};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime};
 use vault::{Note, PropertyValue};
 
 use crate::error::ToolError;
@@ -27,21 +35,84 @@ impl Filter {
             let (msg, _) = crate::views::clip(&e.to_string(), ERROR_LIMIT);
             ToolError::invalid(format!("`filter` is not a valid CEL expression: {msg}"))
         })?;
-        Ok(Filter {
-            program,
-            root: Context::default(),
-        })
+        let mut root = Context::default();
+        root.add_function("date", date_function);
+        Ok(Filter { program, root })
     }
 
-    /// True only when the expression gives `true` for the note. An
-    /// expression that fails for a note, such as one that reads a property
-    /// the note lacks, does not match it.
-    pub fn matches(&self, note: &Note) -> bool {
+    /// Whether the expression gives `true` for the note. An expression that
+    /// reads a property the note lacks does not match it, which is how a
+    /// filter on a property leaves out the notes without one. Any other
+    /// failure is a mistake in the expression, so it comes back as `Err`
+    /// with a message for the agent, and the note does not match either.
+    pub fn matches(&self, note: &Note) -> Result<bool, String> {
         let mut cx = self.root.new_inner_scope();
         cx.add_variable_from_value("note", properties(note));
         cx.add_variable_from_value("file", file(note));
-        matches!(self.program.execute(&cx), Ok(Value::Bool(true)))
+        match self.program.execute(&cx) {
+            Ok(Value::Bool(b)) => Ok(b),
+            Ok(other) => Err(format!("the expression gave {other:?}, not true or false")),
+            Err(ExecutionError::NoSuchKey(_)) => Ok(false),
+            Err(e) => Err(explain(&e, has_date(note))),
+        }
     }
+}
+
+fn explain(e: &ExecutionError, has_date: bool) -> String {
+    let (msg, _) = crate::views::clip(&e.to_string(), ERROR_LIMIT);
+    let comparison = matches!(
+        e,
+        ExecutionError::NoSuchOverload | ExecutionError::ValuesNotComparable(..)
+    );
+    if comparison && has_date {
+        format!(
+            "{msg}. This note has a date property, which is a timestamp, not text: compare it with date(\"2026-12-01\") or date(\"2026-12-01 09:30\")."
+        )
+    } else {
+        msg.to_string()
+    }
+}
+
+/// `YYYY-MM-DD`, or that with ` HH:MM` or `THH:MM`, seconds optional. A
+/// time with no zone is taken as written: two such times compare correctly,
+/// and a date alone is midnight of that day.
+fn parse_date(text: &str) -> Option<DateTime<FixedOffset>> {
+    let t = text.trim();
+    let naive = if t.len() == 10 {
+        NaiveDate::parse_from_str(t, "%Y-%m-%d")
+            .ok()?
+            .and_hms_opt(0, 0, 0)?
+    } else {
+        [
+            "%Y-%m-%d %H:%M",
+            "%Y-%m-%dT%H:%M",
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%dT%H:%M:%S",
+        ]
+        .iter()
+        .find_map(|f| NaiveDateTime::parse_from_str(t, f).ok())?
+    };
+    Some(naive.and_utc().fixed_offset())
+}
+
+fn date_function(ftx: &FunctionContext, This(v): This<Value>) -> Result<Value, ExecutionError> {
+    match v {
+        Value::Timestamp(t) => Ok(Value::Timestamp(t)),
+        Value::String(s) => parse_date(&s).map(Value::Timestamp).ok_or_else(|| {
+            ftx.error(format!(
+                "{:?} is not a date. Write YYYY-MM-DD or YYYY-MM-DD HH:MM.",
+                Arc::as_ref(&s)
+            ))
+        }),
+        other => Err(ftx.error(format!("date() takes text, not {other:?}"))),
+    }
+}
+
+fn has_date(note: &Note) -> bool {
+    note.properties
+        .entries
+        .iter()
+        .any(|p| matches!(&p.value, PropertyValue::Text(s) if parse_date(s).is_some()))
 }
 
 fn properties(note: &Note) -> Value {
@@ -60,7 +131,10 @@ fn value(v: &PropertyValue) -> Value {
         PropertyValue::Bool(b) => Value::Bool(*b),
         PropertyValue::Integer(i) => Value::Int(*i),
         PropertyValue::Float(f) => Value::Float(*f),
-        PropertyValue::Text(s) => s.as_str().into(),
+        PropertyValue::Text(s) => match parse_date(s) {
+            Some(t) => Value::Timestamp(t),
+            None => s.as_str().into(),
+        },
         PropertyValue::List(items) => items.iter().map(value).collect::<Vec<_>>().into(),
         PropertyValue::Object(entries) => entries
             .iter()

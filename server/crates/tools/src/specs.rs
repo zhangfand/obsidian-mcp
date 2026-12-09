@@ -32,7 +32,7 @@ pub fn specs() -> Vec<ToolSpec> {
                         "additionalProperties": false
                     },
                     "folder": {"type": "string", "description": "Only notes in this folder or below it."},
-                    "filter": {"type": "string", "description": "A CEL expression (Common Expression Language) that must be true for the note, e.g. has(note.created) && note.created >= \"2026-12-01\" && note.status == \"open\". note is a map of the note's properties by name as written; file has name, basename, path, folder and tags. Dates written YYYY-MM-DD compare correctly as text. A note for which the expression fails, e.g. because it lacks a property it reads, does not match; use has(note.x) to test for one."},
+                    "filter": {"type": "string", "description": "A CEL expression (Common Expression Language) that must be true for the note, e.g. note.created >= date(\"2026-12-01\") && note.status == \"open\". note is a map of the note's properties by name as written; file has name, basename, path, folder and tags. A property written YYYY-MM-DD or YYYY-MM-DD HH:MM is a timestamp: compare it with date(\"...\"), not with text. A note that lacks a property the expression reads does not match; use has(note.x) to test for one. Other failures leave the note out and are counted in filter_errors."},
                     "sort": {
                         "type": "object",
                         "description": "Sort by a property instead of by path: numbers first, then text (case-insensitive, so YYYY-MM-DD dates sort by date); notes without the property come last; ties by path.",

@@ -338,6 +338,69 @@ fn the_outline_starts_with_the_lead() {
 }
 
 #[test]
+fn filter_compares_dates_by_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write(r, "a.md", "---\ncreated: 2026-12-07 23:10\n---\n");
+    write(r, "b.md", "---\ncreated: 2026-12-08 10:00\n---\n");
+    write(r, "c.md", "---\ncreated: 2026-12-08T09:00:30\n---\n");
+    write(r, "d.md", "---\ncreated: 2026-12-09\n---\n");
+    write(r, "e.md", "---\ncreated: soon\n---\n");
+    write(r, "f.md", "no properties\n");
+    let t = Tools::new(Vault::open(r).unwrap());
+    let find = |filter: &str| -> Vec<String> {
+        paths(&ok(&t, "find_notes", json!({"filter": filter})))
+            .into_iter()
+            .map(String::from)
+            .collect()
+    };
+    // As text, "2026-12-08 10:00" sorts after "2026-12-08", so a text
+    // comparison would leave b out.
+    assert_eq!(
+        find(r#"note.created >= date("2026-12-08") && note.created < date("2026-12-09")"#),
+        vec!["b.md", "c.md"]
+    );
+    assert_eq!(
+        find(r#"note.created <= date("2026-12-08 09:00:30")"#),
+        vec!["a.md", "c.md"]
+    );
+    // A date alone is midnight of that day.
+    assert_eq!(
+        find(r#"note.created == date("2026-12-09 00:00")"#),
+        vec!["d.md"]
+    );
+    // A value that is not a date stays text.
+    assert_eq!(find(r#"note.created == "soon""#), vec!["e.md"]);
+
+    // Comparing a date with text fails on every dated note; the result says
+    // so instead of looking like an empty match.
+    let v = ok(
+        &t,
+        "find_notes",
+        json!({"filter": r#"note.created >= "2026-12-08""#}),
+    );
+    assert_eq!(v["total"], 1, "{v}");
+    assert_eq!(v["filter_errors"]["notes"], 4, "{v}");
+    assert_eq!(v["filter_errors"]["example"]["path"], "a.md");
+    let msg = v["filter_errors"]["example"]["message"].as_str().unwrap();
+    assert!(msg.contains(r#"date("2026-12-01")"#), "{msg}");
+
+    let v = ok(
+        &t,
+        "find_notes",
+        json!({"filter": r#"note.created > date("next week")"#}),
+    );
+    let msg = v["filter_errors"]["example"]["message"].as_str().unwrap();
+    assert!(msg.contains("not a date"), "{msg}");
+    let v = ok(
+        &t,
+        "find_notes",
+        json!({"filter": "has(note.created) && note.created"}),
+    );
+    assert!(v["filter_errors"]["notes"].as_u64().unwrap() > 0, "{v}");
+}
+
+#[test]
 fn find_by_filter() {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
@@ -364,10 +427,13 @@ fn find_by_filter() {
             .map(String::from)
             .collect()
     };
-    let december = r#"note.created >= "2026-12-01" && note.created < "2027-01-01""#;
+    let december = r#"note.created >= date("2026-12-01") && note.created < date("2027-01-01")"#;
     assert_eq!(find(december), vec!["goals/b.md", "goals/c.md"]);
     // A note that lacks a property the expression reads does not match.
-    assert_eq!(find(r#"note.created < "2026-12-01""#), vec!["goals/a.md"]);
+    assert_eq!(
+        find(r#"note.created < date("2026-12-01")"#),
+        vec!["goals/a.md"]
+    );
     assert_eq!(find("!has(note.created)"), vec!["notes/d.md"]);
     assert_eq!(
         find(r#"note.status == "open" || note.priority > 1"#),
@@ -389,6 +455,12 @@ fn find_by_filter() {
             json!({"filter": december, "property": {"name": "status", "value": "open"}})
         )),
         vec!["goals/b.md"]
+    );
+    // A missing property is not reported as a failure.
+    assert!(
+        ok(&t, "find_notes", json!({"filter": "note.priority > 1"}))
+            .get("filter_errors")
+            .is_none()
     );
     let e = err(&t, "find_notes", json!({"filter": "note.created >="}));
     assert_eq!(e["error"], "invalid_argument");
