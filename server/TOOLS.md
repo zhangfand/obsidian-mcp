@@ -246,19 +246,25 @@ Arguments:
   variables:
   - `note`: a map of the note's properties, by name exactly as written in
     the properties block. Text is a string, numbers are `int` or `double`,
-    a list is a list, an empty value is `null`.
+    a list is a list, an empty value is `null`. Text written as a date,
+    `YYYY-MM-DD` with or without a time (` HH:MM`, `THH:MM`, seconds
+    optional), is a timestamp, so it compares by time: compare it with
+    `date("2026-12-01")` or `date("2026-12-01 09:30")`, not with text. A
+    date alone is midnight of that day. A time with no zone is taken as
+    written.
   - `file`: a map with `name` (`"Alpha.md"`), `basename` (`"Alpha"`),
     `path` (`"Projects/Alpha.md"`), `folder` (`"Projects"`, `""` at the
     vault root) and `tags` (the note's tags without `#`, as in `read_note`).
 
-  An expression that fails for a note, for example because it reads a
-  property the note lacks, does not match that note; `has(note.created)`
-  tests whether the property is there. A note's file creation time is never
-  used in place of a missing property. Dates written `YYYY-MM-DD` (with or
-  without a time) compare correctly as text. An expression that is not valid
-  CEL is refused with `invalid_argument` and the parser's message.
+  A note that lacks a property the expression reads does not match it;
+  `has(note.created)` tests whether the property is there. A note's file
+  creation time is never used in place of a missing property. When the
+  expression fails on a note for any other reason, such as comparing a date
+  with text, that note does not match and the result carries
+  `filter_errors`. An expression that is not valid CEL is refused with
+  `invalid_argument` and the parser's message.
   Examples:
-  - `note.created >= "2026-12-01" && note.created < "2027-01-01"`
+  - `note.created >= date("2026-12-01") && note.created < date("2027-01-01")`
   - `note.status == "open" && "project" in file.tags`
   - `file.path.startsWith("goals/") && !has(note.look_again)`
 - `sort`: order the notes by the property `property` (case-insensitive
@@ -286,9 +292,17 @@ Result:
     }
   ],
   "total": 1,
+  "filter_errors": {
+    "notes": 4,
+    "example": { "path": "Projects/Beta.md", "message": "No such overload. ..." }
+  },
   "next_page": "string, only when more pages follow"
 }
 ```
+
+`filter_errors` is present only when `filter` failed on some notes for a
+reason other than a missing property: how many, and the first one with its
+message.
 
 `notes` is sorted by `path`, or by `sort` when given. `properties` is
 present only when `show` is given. `total` is the number of matching notes across
