@@ -30,9 +30,12 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal --component rustfmt --component clippy
           rustup default 1.97.0
 
+      # Main saves the cache and a pull request reads it, so a pull request
+      # spends no time saving one that no other run reads.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo fmt
         working-directory: server
