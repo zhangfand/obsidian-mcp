@@ -1,7 +1,10 @@
 name: ci
 
 on:
+  # Only main: a pull request's branch already runs as pull_request, and a
+  # push run of the same commit would double the billed minutes.
   push:
+    branches: [main]
   pull_request:
 
 jobs:
