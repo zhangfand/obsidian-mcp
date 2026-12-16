@@ -8,12 +8,21 @@ on:
   pull_request:
   # The merge step starts the run on main this way.
   workflow_dispatch:
+    inputs:
+      score:
+        description: Run the verifier's score now
+        type: boolean
+        default: false
+  # The verifier's score runs nightly, 03:17 Beijing time.
+  schedule:
+    - cron: "17 19 * * *"
 
 # A pull request runs only the fast checks, so it finishes in about a minute.
-# The verifier's score takes minutes; it runs on main after the merge, and a
-# failure there is fixed by the next pull request.
+# The verifier's score takes minutes; it runs nightly when main changed that
+# day, or by hand. A failure there is fixed by the next pull request.
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,7 +71,7 @@ jobs:
           gh workflow run ci.yml --repo ${{ github.repository }} --ref main
 
   score:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || inputs.score
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -70,34 +79,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A night with no new commit on main has nothing new to score.
+      - name: Find whether main changed in the last day
+        id: fresh
+        run: |
+          if [ "${{ github.event_name }}" != schedule ] || [ "$(git log -1 --format=%ct)" -gt "$(( $(date +%s) - 86400 ))" ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Score skipped::no commit on main in the last day"
+          fi
+
       # The same toolchain as the build machine, so env/score reports the
       # rustc the owner sees locally.
       - name: Install Rust 1.97.0
+        if: steps.fresh.outputs.run == 'true'
         run: |
           rustup toolchain install 1.97.0 --profile minimal
           rustup default 1.97.0
 
       - uses: Swatinem/rust-cache@v2
+        if: steps.fresh.outputs.run == 'true'
         with:
           workspaces: server
 
       # The cache is off because its file search follows the test vault's
       # symlink out of the repository and fails on a folder it cannot read.
       - uses: astral-sh/setup-uv@v6
+        if: steps.fresh.outputs.run == 'true'
         with:
           enable-cache: false
 
       - name: verifier self-test
+        if: steps.fresh.outputs.run == 'true'
         run: verifier/selftest
 
       - name: env/score self-test
+        if: steps.fresh.outputs.run == 'true'
         run: env/test-score
 
       - name: env/score --phase 2
+        if: steps.fresh.outputs.run == 'true'
         run: env/score --phase 2
 
       - name: Keep the score report
-        if: always()
+        if: always() && steps.fresh.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: score

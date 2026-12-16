@@ -45,7 +45,8 @@ nix build .#obsidian-mcp            # the package the Mac mini's flake takes
 CI (`.github/workflows/ci.yml`) runs `cargo fmt`, `cargo clippy` and
 `cargo test` on each pull request; a same-repository, non-draft pull request
 then squash-merges itself. The verifier and `env/score` take minutes, so they
-run only on `main` after the merge. Run them yourself before you open a pull
+run nightly when `main` changed that day, or by hand (Run workflow with
+"score"). Run them yourself before you open a pull
 request that changes what they check, and fix a red run on `main` with the
 next pull request. CI never runs `nix build`.
 
